@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ultron</title>
+<style>
+  body { background:#111; color:#eee; font-family:sans-serif; text-align:center; padding:24px; }
+  h1 { color:#f44; letter-spacing:6px; }
+  button, input { font-size:18px; padding:12px; margin:6px; border-radius:8px; border:0; }
+  button { background:#c22; color:#fff; }
+  #log { text-align:left; max-width:500px; margin:20px auto; }
+  a { color:#6cf; }
+</style>
+</head>
+<body>
+<h1>ULTRON</h1>
+<button id="mic">Start listening</button><br>
+<input id="box" placeholder="or type a command">
+<button id="send">Send</button><br>
+<button id="key">Set AI key</button>
+<div id="log"></div>
+
+<script>
+const log = document.getElementById('log');
+const box = document.getElementById('box');
+
+function show(text) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  log.prepend(p);
+}
+
+function say(text) {
+  show('Ultron: ' + text);
+  if (!('speechSynthesis' in window)) return;
+  speaking++;                       // don't let Ultron hear itself
+  if (rec) rec.abort();
+  const u = new SpeechSynthesisUtterance(text);
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    speaking--;
+    setTimeout(listen, 300);
+  };
+  u.onend = u.onerror = finish;
+  setTimeout(finish, 3000 + text.length * 100);   // backup if onend never fires
+  speechSynthesis.speak(u);
+}
+
+function openSite(url) {
+  if (!window.open(url, '_blank')) {   // blocked: show a link instead
+    const a = document.createElement('a');
+    a.href = url; a.target = '_blank'; a.textContent = 'Tap to open';
+    log.prepend(a);
+  }
+}
+
+// The key stays in this browser only. Never type it into this file.
+function getKey() { try { return localStorage.getItem('ultronKey') || ''; } catch (e) { return ''; } }
+document.getElementById('key').onclick = () => {
+  const k = prompt('Paste your Gemini API key');
+  if (k === null) return;
+  try { localStorage.setItem('ultronKey', k.trim()); say('Key saved.'); }
+  catch (e) { say('I could not save the key.'); }
+};
+
+const history = [];
+async function askAI(question) {
+  const key = getKey();
+  if (!key) return say('Tap Set AI key first.');
+  speaking++;                       // pause the mic while thinking
+  if (rec) rec.abort();
+  show('Thinking...');
+  const turn = { role: 'user', parts: [{ text: question }] };
+  let answer;
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: 'You are Ultron, a friendly, helpful voice assistant. Answer in plain text without markdown, briefly, in under 80 words. For problem solving, give short numbered steps.' }] },
+        contents: [...history, turn]
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || res.status);
+    answer = data.candidates[0].content.parts.map(p => p.text || '').join('');
+    history.push(turn, { role: 'model', parts: [{ text: answer }] });
+    history.splice(0, history.length - 10);   // remember the last 5 exchanges
+  } catch (e) {
+    show('AI error: ' + e.message);
+    answer = 'Sorry, I could not get an answer.';
+  }
+  speaking--;
+  say(answer);
+}
+
+// Add your own commands here
+function run(command) {
+  const c = command.toLowerCase().trim().replace(/[.?!]+$/, '')
+    .replace(/^((ok|okay|hey|hello|hi) )?(ultron )?(?=.)/, m => m.trim() === command.toLowerCase().trim() ? m : '');
+  if (!c) return;
+  show('You: ' + command);
+
+  if (c === 'stop listening') { setListening(false); say('Okay. I stopped listening.'); }
+  else if (/^(hello|hi)( ultron)?$/.test(c)) say('Hello. Ultron is online.');
+  else if (/^(what is|what's) your name$/.test(c)) say('I am Ultron.');
+  else if (/^(what is the time|what's the time|what time is it|time)$/.test(c)) say('It is ' + new Date().toLocaleTimeString());
+  else if (/^(what is the date|what's the date|date)( today)?$/.test(c)) say('Today is ' + new Date().toDateString());
+  else if (c === 'open youtube') { say('Opening YouTube'); openSite('https://www.youtube.com'); }
+  else if (c.startsWith('search ')) {
+    say('Searching');
+    openSite('https://www.google.com/search?q=' + encodeURIComponent(c.slice(7)));
+  }
+  else askAI(command);
+}
+
+document.getElementById('send').onclick = () => { run(box.value); box.value = ''; };
+box.onkeydown = e => { if (e.key === 'Enter') document.getElementById('send').click(); };
+
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const mic = document.getElementById('mic');
+let listening = false, rec = null, speaking = 0;
+
+function listen() {
+  if (!listening || rec || speaking > 0 || document.hidden) return;
+  rec = new Recognition();
+  rec.lang = 'en-IN';
+  rec.onresult = e => run(e.results[0][0].transcript);
+  rec.onerror = e => {
+    if (e.error === 'no-speech' || e.error === 'aborted') return;
+    show('Mic error: ' + e.error);
+    if (e.error !== 'network') setListening(false);   // network errors: retry
+  };
+  rec.onend = () => { rec = null; setTimeout(listen, 1000); };   // start again
+  rec.start();
+}
+
+function setListening(value) {
+  listening = value;
+  mic.textContent = value ? 'Stop listening' : 'Start listening';
+  if (value) listen();
+  else if (rec) rec.abort();
+}
+
+mic.onclick = () => {
+  if (!Recognition) return say('Voice input is not supported here. Please type.');
+  setListening(!listening);
+};
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (rec) rec.abort(); }
+  else listen();
+});
+
+if (Recognition) setListening(true);   // start listening when the page opens
+</script>
+</body>
+</html>
