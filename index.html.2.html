@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ultron</title>
+<style>
+  body { background:#111; color:#eee; font-family:sans-serif; text-align:center; padding:24px; }
+  h1 { color:#f44; letter-spacing:6px; }
+  button, input { font-size:18px; padding:12px; margin:6px; border-radius:8px; border:0; }
+  button { background:#c22; color:#fff; }
+  #log { text-align:left; max-width:500px; margin:20px auto; }
+  a { color:#6cf; }
+</style>
+</head>
+<body>
+<h1>ULTRON</h1>
+<button id="mic">Start listening</button><br>
+<input id="box" placeholder="or type a command">
+<button id="send">Send</button>
+<div id="log"></div>
+
+<script>
+const log = document.getElementById('log');
+const box = document.getElementById('box');
+
+function show(text) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  log.prepend(p);
+}
+
+function say(text) {
+  show('Ultron: ' + text);
+  if (!('speechSynthesis' in window)) return;
+  speaking++;                       // don't let Ultron hear itself
+  if (rec) rec.abort();
+  const u = new SpeechSynthesisUtterance(text);
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    speaking--;
+    setTimeout(listen, 300);
+  };
+  u.onend = u.onerror = finish;
+  setTimeout(finish, 3000 + text.length * 100);   // backup if onend never fires
+  speechSynthesis.speak(u);
+}
+
+function openSite(url) {
+  if (!window.open(url, '_blank')) {   // blocked: show a link instead
+    const a = document.createElement('a');
+    a.href = url; a.target = '_blank'; a.textContent = 'Tap to open';
+    log.prepend(a);
+  }
+}
+
+// Add your own commands here
+function run(command) {
+  const c = command.toLowerCase().trim().replace(/[.?!]$/, '');
+  if (!c) return;
+  show('You: ' + command);
+
+  if (c.includes('stop listening')) { setListening(false); say('Okay. I stopped listening.'); }
+  else if (c.includes('hello')) say('Hello. Ultron is online.');
+  else if (c.includes('your name')) say('I am Ultron.');
+  else if (c.includes('time')) say('It is ' + new Date().toLocaleTimeString());
+  else if (c.includes('date')) say('Today is ' + new Date().toDateString());
+  else if (c.includes('open youtube')) { say('Opening YouTube'); openSite('https://www.youtube.com'); }
+  else if (c.startsWith('search ')) {
+    say('Searching');
+    openSite('https://www.google.com/search?q=' + encodeURIComponent(c.slice(7)));
+  }
+  else say('I do not know that command yet.');
+}
+
+document.getElementById('send').onclick = () => { run(box.value); box.value = ''; };
+box.onkeydown = e => { if (e.key === 'Enter') document.getElementById('send').click(); };
+
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const mic = document.getElementById('mic');
+let listening = false, rec = null, speaking = 0;
+
+function listen() {
+  if (!listening || rec || speaking > 0 || document.hidden) return;
+  rec = new Recognition();
+  rec.lang = 'en-IN';
+  rec.onresult = e => run(e.results[0][0].transcript);
+  rec.onerror = e => {
+    if (e.error === 'no-speech' || e.error === 'aborted') return;
+    show('Mic error: ' + e.error);
+    setListening(false);
+  };
+  rec.onend = () => { rec = null; setTimeout(listen, 300); };   // start again
+  rec.start();
+}
+
+function setListening(value) {
+  listening = value;
+  mic.textContent = value ? 'Stop listening' : 'Start listening';
+  if (value) listen();
+  else if (rec) rec.abort();
+}
+
+mic.onclick = () => {
+  if (!Recognition) return say('Voice input is not supported here. Please type.');
+  setListening(!listening);
+};
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (rec) rec.abort(); }
+  else listen();
+});
+</script>
+</body>
+</html>
